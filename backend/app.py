@@ -1134,12 +1134,75 @@ def product_totals_table(rows, suppliers, companies):
     return headers,content
 
 
+
+def purchase_overview(state, supplier_ids=None):
+    """Current company product amounts, grouped once per supplier (not manual prices)."""
+    companies=state['companies']
+    selected=None if supplier_ids is None else set(supplier_ids)
+    grouped={s['id']:{'id':s['id'],'name':s['name'],'amounts':{}} for s in state['suppliers']
+             if selected is None or s['id'] in selected}
+    company_ids={co['id'] for co in companies}
+    for row in state['rows']:
+        supplier=grouped.get(row['supplier_id'])
+        if supplier is None:continue
+        for co,value in row.get('company_prices',{}).items():
+            if co not in company_ids or value in (None,''):continue
+            supplier['amounts'][co]=supplier['amounts'].get(co,Decimal('0'))+Decimal(str(value))
+    for supplier in grouped.values():
+        supplier['total']=sum(supplier['amounts'].values(),Decimal('0'))
+    suppliers=sorted(grouped.values(),key=lambda s:(-s['total'],s['name'].casefold(),s['id']))
+    totals={co['id']:sum((s['amounts'].get(co['id'],Decimal('0')) for s in suppliers),Decimal('0')) for co in companies}
+    return {'companies':companies,'suppliers':[
+        {**s,'amounts':{key:format(value,'.2f') for key,value in s['amounts'].items()},'total':format(s['total'],'.2f')}
+        for s in suppliers],'totals':{key:format(value,'.2f') for key,value in totals.items()},
+        'group_total':format(sum(totals.values(),Decimal('0')),'.2f')}
+
+
+@app.get('/api/purchase-overview')
+def get_purchase_overview(u=Depends(admin)):
+    with db() as c:
+        check_admin(c,u)
+        state,_=read_state(c)
+    return purchase_overview(state)
+
+
+def purchase_overview_xlsx(state,supplier_ids=None):
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    report=purchase_overview(state,supplier_ids)
+    companies=report['companies']
+    w=Workbook();sheet=w.active;sheet.title='Inkoop per leverancier'
+    sheet.append(['Leverancier']+[safe_cell(co['name']) for co in companies]+['Groepstotaal (€)'])
+    for s in report['suppliers']:
+        sheet.append([safe_cell(s['name'])]+[Decimal(s['amounts'][co['id']]) if co['id'] in s['amounts'] else None for co in companies]+[Decimal(s['total'])])
+    sheet.auto_filter.ref=sheet.dimensions
+    sheet.append(['Totaal selectie']+[Decimal(report['totals'][co['id']]) for co in companies]+[Decimal(report['group_total'])])
+    for row in sheet.iter_rows(min_row=2,min_col=2):
+        for cell in row:cell.number_format='#,##0.00;[Red]-#,##0.00'
+    for row in (sheet[1],sheet[sheet.max_row]):
+        for cell in row:
+            cell.font=Font(bold=True,color='FFFFFF')
+            cell.fill=PatternFill('solid',fgColor='244C78')
+    sheet.freeze_panes='B2'
+    sheet.column_dimensions['A'].width=42
+    for i in range(2,len(companies)+3):sheet.column_dimensions[get_column_letter(i)].width=22
+    buf=io.BytesIO();w.save(buf)
+    return Response(buf.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition':'attachment; filename="TVE-inkoop-per-leverancier.xlsx"'})
+
+
 @app.post('/api/export')
 def export(body:dict,u=Depends(admin)):
     fmt=body.get('format','xlsx');ids=body.get('ids')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');u=check_admin(c,u)
         state,revision=read_state(c)
+        if body.get('scope')=='purchase_overview':
+            if fmt!='xlsx':raise HTTPException(422,'Kies Excel voor het inkoopoverzicht.')
+            supplier_ids=body.get('supplier_ids')
+            if supplier_ids is not None and (not isinstance(supplier_ids,list) or any(not isinstance(i,str) for i in supplier_ids)):
+                raise HTTPException(422,'Ongeldige leveranciersselectie.')
+            return purchase_overview_xlsx(state,supplier_ids)
         report=None
         if fmt=='xlsx' and body.get('scope') not in ['prices','product_totals']:
             from backend.reporting import report_data
