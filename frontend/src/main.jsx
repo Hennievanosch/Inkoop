@@ -272,7 +272,7 @@ function buildPurchaseOverview(data){
       supplier.total+=cents;
     }
   }
-  const suppliers=[...grouped.values()].sort((a,b)=>a.total===b.total?a.name.localeCompare(b.name,'nl')||String(a.id).localeCompare(String(b.id)):a.total>b.total?-1:1);
+  const suppliers=[...grouped.values()].filter(s=>s.amounts.size>0).sort((a,b)=>a.total===b.total?a.name.localeCompare(b.name,'nl')||String(a.id).localeCompare(String(b.id)):a.total>b.total?-1:1);
   return {companies,suppliers,groupTotal:suppliers.reduce((sum,s)=>sum+s.total,0n)};
 }
 function PurchaseChart({suppliers,openSupplier}){
@@ -304,7 +304,7 @@ function PurchaseOverview({data,notify,openSupplier}){
     if(exporting||!suppliers.length)return;
     setExporting(true);
     try{
-      DownloadFile(await downloadFile({kind:'export',scope:'purchase_overview',format:'xlsx',supplier_ids:terms.length?suppliers.map(s=>s.id):null}),'TVE-inkoop-per-leverancier.xlsx');
+      DownloadFile(await downloadFile({kind:'export',scope:'purchase_overview',format:'xlsx',supplier_ids:suppliers.map(s=>s.id)}),'TVE-inkoop-per-leverancier.xlsx');
       notify('Inkoopoverzicht geëxporteerd');
     }catch(e){notify(e.message,'error')}finally{setExporting(false)}
   }
@@ -312,13 +312,13 @@ function PurchaseOverview({data,notify,openSupplier}){
     <div className="table-toolbar"><div><h3>Inkoopoverzicht TVE GROUP <span className="count-badge" role="status" aria-live="polite">{suppliers.length} leveranciers</span></h3><p>Actuele bedrijfsbedragen per leverancier, van hoog naar laag. Alle bedrijven, onafhankelijk van de andere dashboardfilters.</p></div><div className="table-tools"><Button icon={exporting?BrandSpinner:Download} disabled={!suppliers.length||exporting} onClick={exportOverview}>{exporting?'Export maken…':'Excel-export'}</Button></div></div>
     <div style={{padding:'0 21px 16px',display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10}}>
       <div style={{background:'#244c78',color:'white',padding:15,borderRadius:9}}><small>Groepstotaal</small><div style={{fontWeight:700,fontSize:23,marginTop:4,fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(report.groupTotal)}</div></div>
-      <div style={{border:'1px solid #e1e7ee',padding:15,borderRadius:9}}><small>Leveranciers met ingevulde bedragen</small><div style={{fontWeight:700,fontSize:23,marginTop:4}}>{report.suppliers.filter(s=>s.amounts.size>0).length} / {report.suppliers.length}</div></div>
+      <div style={{border:'1px solid #e1e7ee',padding:15,borderRadius:9}}><small>Leveranciers met ingevulde bedragen</small><div style={{fontWeight:700,fontSize:23,marginTop:4}}>{report.suppliers.length}</div></div>
     </div>
     <div className="filter-bar" style={{margin:'0 21px 16px'}}><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier in inkoopoverzicht" placeholder="Zoek leverancier…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="Zoekopdracht inkoopoverzicht wissen" onClick={()=>setQuery('')}><X size={14}/></button>}</label><strong>Totaal selectie: {purchaseMoney(selectionTotal)}</strong></div>
     <PurchaseChart suppliers={suppliers} openSupplier={openSupplier}/>
     <div style={{padding:'12px 21px'}}><h3>Inkoop per leverancier en bedrijf</h3><p className="muted">Klik op een leverancier voor de details.</p></div>
     <div className="data-table-scroll" style={{maxHeight:560,overflow:'auto'}}><table className="data-table price-table calculated-prices-table"><thead style={{position:'sticky',top:0,zIndex:1}}><tr><th>Leverancier</th>{companies.map(c=><th key={c.id}>{c.name}</th>)}<th aria-sort="descending">Groepstotaal ↓</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td className="supplier-cell"><button className="supplier-name" onClick={()=>openSupplier(s.id)}>{s.name}</button></td>{companies.map(c=><td key={c.id}>{s.amounts.has(c.id)?purchaseMoney(s.amounts.get(c.id)):'–'}</td>)}<td className="total-amount">{purchaseMoney(s.total)}</td></tr>)}</tbody><tfoot><tr><th>Totaal selectie</th>{companies.map((c,i)=><td key={c.id}>{purchaseMoney(totals[i])}</td>)}<td className="total-amount">{purchaseMoney(selectionTotal)}</td></tr></tfoot></table>{!suppliers.length&&<Empty title="Geen leveranciers gevonden" text="Probeer een andere zoekterm."/>}</div>
-    <p className="muted price-note">Bedragen uit de bestaande bedrijfsprijzen per productregel. Een streep betekent dat geen bedrag is ingevuld. De Excel-export bevat dezelfde leveranciersselectie, gesorteerd op groepstotaal.</p>
+    <p className="muted price-note">Bedragen uit de bestaande bedrijfsprijzen per productregel. Alleen leveranciers met ten minste één actueel ingevuld bedrijfsbedrag worden getoond. Een streep betekent dat voor dat bedrijf geen bedrag is ingevuld. De Excel-export bevat dezelfde leveranciersselectie, gesorteerd op groepstotaal.</p>
   </section>
 }
 
