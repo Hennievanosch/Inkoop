@@ -100,7 +100,7 @@ function App(){
     {page==='dashboard'&&<><div className="filter-bar"><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier" placeholder="Zoek leverancier of product…" value={filters.q} onChange={e=>setFilters({...filters,q:e.target.value})} aria-controls="dashboard-search-results" aria-expanded={activeFilters} onKeyDown={e=>{if(e.key==='Enter'&&activeFilters&&filteredRows.length){e.preventDefault();openSearchResults()}if(e.key==='Escape')setFilters(f=>({...f,q:''}))}}/>{filters.q&&<button aria-label="Zoekopdracht wissen" onClick={()=>setFilters({...filters,q:''})}><X size={14}/></button>}</label><Filter size={16} className="filter-icon"/><select aria-label="Filter leverancier" value={filters.supplier} onChange={e=>setFilters({...filters,supplier:e.target.value})}><option value="">Alle leveranciers</option>{[...data.suppliers].sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><select aria-label="Filter categorie" value={filters.category} onChange={e=>setFilters({...filters,category:e.target.value})}><option value="">Alle categorieën</option>{[...data.categories].sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><select aria-label="Filter bedrijf" value={filters.company} onChange={e=>setFilters({...filters,company:e.target.value})}><option value="">Alle bedrijven</option>{data.companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>{activeFilters&&<button className="reset-filter" onClick={()=>{setFilters(emptyFilters);setSelected([])}}><X size={15}/> Wissen</button>}</div>{filters.count!==''&&<div className="filter-chip">Gekoppeld aan {filters.count} bedrijven<button aria-label="Verdelingsfilter wissen" onClick={()=>setFilters({...filters,count:''})}><X size={13}/></button></div>}</>}
     {page==='suppliers'&&activeFilters&&<div className="filter-chip supplier-selection"><span>Selectie: {selectionLabel}</span><button className="text-btn" aria-label="Alle leveranciers tonen" onClick={()=>{setFilters(emptyFilters);setSelected([])}}>Alles tonen</button></div>}
     {page==='dashboard'&&activeFilters&&<SearchResults rows={filteredRows} maps={maps} openSupplier={supplierId=>setModal({type:'supplierOverview',supplierId})} openRow={openRow} openAll={openSearchResults}/>}
-    {canManage&&['dashboard','purchases'].includes(page)&&<PurchaseOverview revision={revision} notify={notify} openSupplier={supplierId=>setModal({type:'supplierOverview',supplierId})}/>}
+    {canManage&&['dashboard','purchases'].includes(page)&&<PurchaseOverview data={data} notify={notify} openSupplier={supplierId=>setModal({type:'supplierOverview',supplierId})}/>}
     {page==='dashboard'&&<PeriodDashboard api={api} post={post} revision={revision} currentUser={currentUser} company={dashboardCompany} onCompanyChange={setDashboardCompany} onConfigChanged={refresh}/>}
     {page==='dashboard'&&<Dashboard data={data} maps={maps} rows={filteredRows} drill={drill} onAll={()=>navigate('suppliers')} activeFilters={activeFilters}/>}
     {page==='suppliers'&&<><div className="segmented supplier-tabs" aria-label="Leveranciersweergave">{canManage&&<button className={supplierView==='products'?'active':''} onClick={()=>{setSupplierView('products');setSelected([])}}><Users size={15}/> Leveranciersoverzicht</button>}<button className={supplierView==='productPrices'?'active':''} onClick={()=>{setSupplierView('productPrices');setSelected([])}}><Euro size={15}/> Prijzen per product</button><button className={supplierView==='supplierOverview'?'active':''} onClick={()=>{setSupplierView('supplierOverview');setSelected([])}}>Alle prijzen per leverancier</button><button className={supplierView==='prices'?'active':''} onClick={()=>{setSupplierView('prices');setSelected([])}}><Euro size={15}/> Totaalprijzen per bedrijf</button></div>{supplierView==='productPrices'?<ProductPricesTable data={data} maps={maps} rows={filteredRows} revision={revision} busy={busy} mutate={mutate} openRow={openRow} openModal={setModal} canManage={canManage}/>:supplierView==='supplierOverview'?<div className="panel"><SupplierPriceOverview key={filters.supplier} data={data} maps={maps} supplierId={filters.supplier||undefined} revision={revision} busy={busy} mutate={mutate} openRow={openRow} notify={notify} canManage={canManage}/></div>:supplierView==='prices'?<PricesTable data={data} rows={filteredRows} filters={filters} revision={revision} busy={busy} mutate={mutate} openModal={setModal} notify={notify} canManage={canManage}/>:<SupplierTable data={data} maps={maps} rows={filteredRows} selected={selected} setSelected={setSelected} mutate={mutate} busy={busy} openRow={openRow} openModal={setModal} revision={revision} exportFile={exportFile} onShowAll={()=>{setFilters(emptyFilters);setSelected([])}}/>}</>}
@@ -246,8 +246,10 @@ function PricesTable(props){
 }
 
 
+
 function purchaseCents(value){
-  const str=String(value??'0.00'),negative=str.startsWith('-');
+  const str=String(value??'0.00').trim(),negative=str.startsWith('-');
+  if(!str)return 0n;
   const [whole,fraction='']=str.replace(/^-/,'').split('.');
   return (BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0')))*(negative?-1n:1n);
 }
@@ -255,17 +257,48 @@ function purchaseMoney(cents){
   const abs=cents<0n?-cents:cents;
   return (cents<0n?'−':'')+'€ '+new Intl.NumberFormat('nl-NL').format(abs/100n)+','+String(abs%100n).padStart(2,'0');
 }
-function PurchaseOverview({revision,notify,openSupplier}){
-  const [report,setReport]=useState(null),[query,setQuery]=useState(''),[error,setError]=useState(''),[exporting,setExporting]=useState(false);
-  useEffect(()=>{
-    let live=true;
-    api('/purchase-overview').then(value=>{if(live){setReport(value);setError('')}}).catch(e=>{if(live){setReport(null);setError(e.message)}});
-    return()=>{live=false};
-  },[revision]);
+function buildPurchaseOverview(data){
+  // Use the current, already-authorized dashboard state, not an additional network request.
+  const companies=data.companies||[];
+  const companyIds=new Set(companies.map(c=>c.id));
+  const grouped=new Map((data.suppliers||[]).map(s=>[s.id,{id:s.id,name:s.name,amounts:new Map(),total:0n}]));
+  for(const row of data.rows||[]){
+    const supplier=grouped.get(row.supplier_id);
+    if(!supplier)continue;
+    for(const [id,value] of Object.entries(row.company_prices||{})){
+      if(!companyIds.has(id)||value===null||value===undefined||value==='')continue;
+      const cents=purchaseCents(value);
+      supplier.amounts.set(id,(supplier.amounts.get(id)||0n)+cents);
+      supplier.total+=cents;
+    }
+  }
+  const suppliers=[...grouped.values()].sort((a,b)=>a.total===b.total?a.name.localeCompare(b.name,'nl')||String(a.id).localeCompare(String(b.id)):a.total>b.total?-1:1);
+  return {companies,suppliers,groupTotal:suppliers.reduce((sum,s)=>sum+s.total,0n)};
+}
+function PurchaseChart({suppliers,openSupplier}){
+  const top=suppliers.filter(s=>s.total!==0n).slice(0,10);
+  const max=top.reduce((current,s)=>{const abs=s.total<0n?-s.total:s.total;return abs>current?abs:current},1n);
+  return <section aria-label="Grafiek grootste leveranciers" style={{padding:'20px 21px',borderTop:'1px solid #e1e7ee'}}>
+    <h3>Top {top.length||10} leveranciers</h3>
+    <p className="muted" style={{margin:'5px 0 16px'}}>Inkoop per leverancier · groepstotaal in euro</p>
+    {!top.length?<p className="muted">Geen ingevulde bedragen voor deze selectie.</p>:<div style={{display:'grid',gap:13}}>{top.map(s=>{
+      const abs=s.total<0n?-s.total:s.total;
+      const width=Number(abs*10000n/max)/100;
+      return <div key={s.id} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto',gap:'5px 12px',alignItems:'center'}}>
+        <button className="supplier-name" style={{minWidth:0,textAlign:'left',overflowWrap:'anywhere'}} onClick={()=>openSupplier(s.id)}>{s.name}</button>
+        <strong style={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(s.total)}</strong>
+        <div aria-hidden="true" style={{gridColumn:'1 / -1',height:12,borderRadius:6,background:'#e7edf3',overflow:'hidden'}}><div style={{width:width+'%',minWidth:2,height:'100%',borderRadius:6,background:s.total<0n?'#b45309':'#244c78'}}/></div>
+      </div>
+    })}</div>}
+  </section>
+}
+function PurchaseOverview({data,notify,openSupplier}){
+  const [query,setQuery]=useState(''),[exporting,setExporting]=useState(false);
+  const report=useMemo(()=>buildPurchaseOverview(data),[data]);
   const terms=normalizeSearch(query).split(' ').filter(Boolean);
-  const suppliers=(report?.suppliers||[]).filter(s=>terms.every(term=>normalizeSearch(s.name).includes(term)));
-  const companies=report?.companies||[];
-  const totals=companies.map(c=>suppliers.reduce((sum,s)=>sum+purchaseCents(s.amounts[c.id]),0n));
+  const suppliers=report.suppliers.filter(s=>terms.every(term=>normalizeSearch(s.name).includes(term)));
+  const companies=report.companies;
+  const totals=companies.map(c=>suppliers.reduce((sum,s)=>sum+(s.amounts.get(c.id)||0n),0n));
   const selectionTotal=totals.reduce((sum,value)=>sum+value,0n);
   async function exportOverview(){
     if(exporting||!suppliers.length)return;
@@ -276,12 +309,16 @@ function PurchaseOverview({revision,notify,openSupplier}){
     }catch(e){notify(e.message,'error')}finally{setExporting(false)}
   }
   return <section className="panel calculated-prices-panel" aria-label="Inkoopoverzicht TVE GROUP">
-    <div className="table-toolbar"><div><h3>Inkoopoverzicht TVE GROUP {report&&<span className="count-badge" role="status" aria-live="polite">{suppliers.length} leveranciers</span>}</h3><p>Actuele bedrijfsbedragen per leverancier, van hoog naar laag. Alle bedrijven, onafhankelijk van de andere dashboardfilters.</p></div><div className="table-tools"><Button icon={exporting?BrandSpinner:Download} disabled={!report||!suppliers.length||exporting} onClick={exportOverview}>{exporting?'Export maken…':'Excel-export'}</Button></div></div>
-    {error?<div className="alert error" role="alert">{error}</div>:!report?<div className="info-strip" role="status"><BrandSpinner decorative/> Inkoopoverzicht laden…</div>:<>
-      <div className="filter-bar"><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier in inkoopoverzicht" placeholder="Zoek leverancier…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="Zoekopdracht inkoopoverzicht wissen" onClick={()=>setQuery('')}><X size={14}/></button>}</label><strong>Groepstotaal: {purchaseMoney(purchaseCents(report.group_total))}</strong></div>
-      <div className="data-table-scroll" style={{maxHeight:560,overflow:'auto'}}><table className="data-table price-table calculated-prices-table"><thead style={{position:'sticky',top:0,zIndex:1}}><tr><th>Leverancier</th>{companies.map(c=><th key={c.id}>{c.name}</th>)}<th aria-sort="descending">Groepstotaal ↓</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td className="supplier-cell"><button className="supplier-name" onClick={()=>openSupplier(s.id)}>{s.name}</button></td>{companies.map(c=><td key={c.id}>{Object.hasOwn(s.amounts,c.id)?purchaseMoney(purchaseCents(s.amounts[c.id])):'–'}</td>)}<td className="total-amount">{purchaseMoney(purchaseCents(s.total))}</td></tr>)}</tbody><tfoot><tr><th>Totaal selectie</th>{companies.map((c,i)=><td key={c.id}>{purchaseMoney(totals[i])}</td>)}<td className="total-amount">{purchaseMoney(selectionTotal)}</td></tr></tfoot></table>{!suppliers.length&&<Empty title="Geen leveranciers gevonden" text="Probeer een andere zoekterm."/>}</div>
-      <p className="muted price-note">Bedragen uit de bestaande bedrijfsprijzen per productregel. Een streep betekent dat geen bedrag is ingevuld. De Excel-export bevat dezelfde leveranciersselectie, gesorteerd op groepstotaal.</p>
-    </>}
+    <div className="table-toolbar"><div><h3>Inkoopoverzicht TVE GROUP <span className="count-badge" role="status" aria-live="polite">{suppliers.length} leveranciers</span></h3><p>Actuele bedrijfsbedragen per leverancier, van hoog naar laag. Alle bedrijven, onafhankelijk van de andere dashboardfilters.</p></div><div className="table-tools"><Button icon={exporting?BrandSpinner:Download} disabled={!suppliers.length||exporting} onClick={exportOverview}>{exporting?'Export maken…':'Excel-export'}</Button></div></div>
+    <div style={{padding:'0 21px 16px',display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:10}}>
+      <div style={{background:'#244c78',color:'white',padding:15,borderRadius:9}}><small>Groepstotaal</small><div style={{fontWeight:700,fontSize:23,marginTop:4,fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(report.groupTotal)}</div></div>
+      <div style={{border:'1px solid #e1e7ee',padding:15,borderRadius:9}}><small>Leveranciers met ingevulde bedragen</small><div style={{fontWeight:700,fontSize:23,marginTop:4}}>{report.suppliers.filter(s=>s.amounts.size>0).length} / {report.suppliers.length}</div></div>
+    </div>
+    <div className="filter-bar" style={{margin:'0 21px 16px'}}><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier in inkoopoverzicht" placeholder="Zoek leverancier…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="Zoekopdracht inkoopoverzicht wissen" onClick={()=>setQuery('')}><X size={14}/></button>}</label><strong>Totaal selectie: {purchaseMoney(selectionTotal)}</strong></div>
+    <PurchaseChart suppliers={suppliers} openSupplier={openSupplier}/>
+    <div style={{padding:'12px 21px'}}><h3>Inkoop per leverancier en bedrijf</h3><p className="muted">Klik op een leverancier voor de details.</p></div>
+    <div className="data-table-scroll" style={{maxHeight:560,overflow:'auto'}}><table className="data-table price-table calculated-prices-table"><thead style={{position:'sticky',top:0,zIndex:1}}><tr><th>Leverancier</th>{companies.map(c=><th key={c.id}>{c.name}</th>)}<th aria-sort="descending">Groepstotaal ↓</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td className="supplier-cell"><button className="supplier-name" onClick={()=>openSupplier(s.id)}>{s.name}</button></td>{companies.map(c=><td key={c.id}>{s.amounts.has(c.id)?purchaseMoney(s.amounts.get(c.id)):'–'}</td>)}<td className="total-amount">{purchaseMoney(s.total)}</td></tr>)}</tbody><tfoot><tr><th>Totaal selectie</th>{companies.map((c,i)=><td key={c.id}>{purchaseMoney(totals[i])}</td>)}<td className="total-amount">{purchaseMoney(selectionTotal)}</td></tr></tfoot></table>{!suppliers.length&&<Empty title="Geen leveranciers gevonden" text="Probeer een andere zoekterm."/>}</div>
+    <p className="muted price-note">Bedragen uit de bestaande bedrijfsprijzen per productregel. Een streep betekent dat geen bedrag is ingevuld. De Excel-export bevat dezelfde leveranciersselectie, gesorteerd op groepstotaal.</p>
   </section>
 }
 
