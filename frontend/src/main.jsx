@@ -276,12 +276,12 @@ function buildPurchaseOverview(data){
   return {companies,suppliers,groupTotal:suppliers.reduce((sum,s)=>sum+s.total,0n)};
 }
 function PurchaseChart({suppliers,openSupplier}){
-  const top=suppliers.slice(0,250);
+  const top=suppliers.slice(0,50);
   const max=top.reduce((current,s)=>{const abs=s.total<0n?-s.total:s.total;return abs>current?abs:current},1n);
   return <section aria-label="Grafiek grootste leveranciers" style={{padding:'20px 21px',borderTop:'1px solid #e1e7ee'}}>
-    <h3>Top 250 leveranciers</h3>
+    <h3>Top 50 leveranciers</h3>
     <p className="muted" style={{margin:'5px 0 16px'}}>Inkoop per leverancier · groepstotaal in euro · {top.length} weergegeven</p>
-    {!top.length?<p className="muted">Geen leveranciers voor deze selectie.</p>:<div tabIndex={0} aria-label="Scrollbare ranglijst top 250" style={{display:'grid',gap:13,maxHeight:600,overflowY:'auto',paddingRight:12}}>{top.map((s,index)=>{
+    {!top.length?<p className="muted">Geen leveranciers voor deze selectie.</p>:<div tabIndex={0} aria-label="Scrollbare ranglijst top 50" style={{display:'grid',gap:13,maxHeight:600,overflowY:'auto',paddingRight:12}}>{top.map((s,index)=>{
       const abs=s.total<0n?-s.total:s.total;
       const width=Number(abs*10000n/max)/100;
       return <div key={s.id} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto',gap:'5px 12px',alignItems:'center'}}>
