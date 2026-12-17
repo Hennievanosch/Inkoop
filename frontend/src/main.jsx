@@ -262,18 +262,43 @@ function buildPurchaseOverview(data){
   const companies=data.companies||[];
   const companyIds=new Set(companies.map(c=>c.id));
   const grouped=new Map((data.suppliers||[]).map(s=>[s.id,{id:s.id,name:s.name,amounts:new Map(),total:0n}]));
+  const categoryGroups=new Map((data.categories||[]).map(c=>[c.id,{id:c.id,name:c.name,total:0n,entered:0}]));
+  const uncategorized={id:'__uncategorized__',name:'Zonder categorie',total:0n,entered:0};
   for(const row of data.rows||[]){
     const supplier=grouped.get(row.supplier_id);
     if(!supplier)continue;
+    const category=categoryGroups.get(row.category_id)||uncategorized;
     for(const [id,value] of Object.entries(row.company_prices||{})){
       if(!companyIds.has(id)||value===null||value===undefined||value==='')continue;
       const cents=purchaseCents(value);
       supplier.amounts.set(id,(supplier.amounts.get(id)||0n)+cents);
       supplier.total+=cents;
+      category.total+=cents;
+      category.entered++;
     }
   }
   const suppliers=[...grouped.values()].filter(s=>s.amounts.size>0).sort((a,b)=>a.total===b.total?a.name.localeCompare(b.name,'nl')||String(a.id).localeCompare(String(b.id)):a.total>b.total?-1:1);
-  return {companies,suppliers,groupTotal:suppliers.reduce((sum,s)=>sum+s.total,0n)};
+  const categories=[...categoryGroups.values(),uncategorized].filter(c=>c.entered>0).sort((a,b)=>a.total===b.total?a.name.localeCompare(b.name,'nl')||String(a.id).localeCompare(String(b.id)):a.total>b.total?-1:1);
+  return {companies,suppliers,categories,groupTotal:suppliers.reduce((sum,s)=>sum+s.total,0n)};
+}
+function PurchaseCategoryChart({categories,groupTotal}){
+  const max=categories.reduce((current,c)=>{const abs=c.total<0n?-c.total:c.total;return abs>current?abs:current},1n);
+  return <section aria-label="Grafiek inkoop per categorie" style={{padding:'20px 21px',borderTop:'1px solid #e1e7ee'}}>
+    <h3>Totale inkoop per categorie</h3>
+    <p className="muted" style={{margin:'5px 0 16px'}}>Alle bedrijven samen · {categories.length} categorieën met ingevulde bedragen · onafhankelijk van de leverancierzoekfunctie.</p>
+    {!categories.length?<p className="muted">Geen categorieën met ingevulde bedragen.</p>:<div tabIndex={0} aria-label="Scrollbare inkoopgrafiek per categorie" style={{display:'grid',gap:13,maxHeight:600,overflowY:'auto',paddingRight:12}}>
+      {categories.map((category,index)=>{
+        const abs=category.total<0n?-category.total:category.total;
+        const width=Number(abs*10000n/max)/100;
+        return <div key={category.id} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto',gap:'5px 12px',alignItems:'center'}}>
+          <span style={{minWidth:0,fontWeight:600,overflowWrap:'anywhere'}}>{index+1}. {category.name}</span>
+          <strong style={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(category.total)}</strong>
+          <div aria-hidden="true" style={{gridColumn:'1 / -1',height:14,borderRadius:6,background:'#e7edf3',overflow:'hidden'}}><div style={{width:width+'%',minWidth:abs===0n?0:2,height:'100%',borderRadius:6,background:category.total<0n?'#b45309':'#3788aa'}}/></div>
+        </div>
+      })}
+    </div>}
+    <div style={{display:'flex',justifyContent:'space-between',gap:12,marginTop:16,paddingTop:12,borderTop:'1px solid #e1e7ee',fontWeight:700}}><span>Totaal alle categorieën</span><span style={{whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(groupTotal)}</span></div>
+  </section>
 }
 function PurchaseChart({suppliers,openSupplier}){
   const top=suppliers.slice(0,50);
@@ -314,7 +339,8 @@ function PurchaseOverview({data,notify,openSupplier}){
       <div style={{background:'#244c78',color:'white',padding:15,borderRadius:9}}><small>Groepstotaal</small><div style={{fontWeight:700,fontSize:23,marginTop:4,fontVariantNumeric:'tabular-nums'}}>{purchaseMoney(report.groupTotal)}</div></div>
       <div style={{border:'1px solid #e1e7ee',padding:15,borderRadius:9}}><small>Leveranciers met ingevulde bedragen</small><div style={{fontWeight:700,fontSize:23,marginTop:4}}>{report.suppliers.length}</div></div>
     </div>
-    <div className="filter-bar" style={{margin:'0 21px 16px'}}><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier in inkoopoverzicht" placeholder="Zoek leverancier…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="Zoekopdracht inkoopoverzicht wissen" onClick={()=>setQuery('')}><X size={14}/></button>}</label><strong>Totaal selectie: {purchaseMoney(selectionTotal)}</strong></div>
+    <PurchaseCategoryChart categories={report.categories} groupTotal={report.groupTotal}/>
+    <div className="filter-bar" style={{margin:'16px 21px 16px'}}><label className="search-input"><Search size={18}/><input aria-label="Zoek leverancier in inkoopoverzicht" placeholder="Zoek leverancier…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="Zoekopdracht inkoopoverzicht wissen" onClick={()=>setQuery('')}><X size={14}/></button>}</label><strong>Totaal selectie: {purchaseMoney(selectionTotal)}</strong></div>
     <PurchaseChart suppliers={suppliers} openSupplier={openSupplier}/>
     <div style={{padding:'12px 21px'}}><h3>Inkoop per leverancier en bedrijf</h3><p className="muted">Klik op een leverancier voor de details.</p></div>
     <div className="data-table-scroll" style={{maxHeight:560,overflow:'auto'}}><table className="data-table price-table calculated-prices-table"><thead style={{position:'sticky',top:0,zIndex:1}}><tr><th>Leverancier</th>{companies.map(c=><th key={c.id}>{c.name}</th>)}<th aria-sort="descending">Groepstotaal ↓</th></tr></thead><tbody>{suppliers.map(s=><tr key={s.id}><td className="supplier-cell"><button className="supplier-name" onClick={()=>openSupplier(s.id)}>{s.name}</button></td>{companies.map(c=><td key={c.id}>{s.amounts.has(c.id)?purchaseMoney(s.amounts.get(c.id)):'–'}</td>)}<td className="total-amount">{purchaseMoney(s.total)}</td></tr>)}</tbody><tfoot><tr><th>Totaal selectie</th>{companies.map((c,i)=><td key={c.id}>{purchaseMoney(totals[i])}</td>)}<td className="total-amount">{purchaseMoney(selectionTotal)}</td></tr></tfoot></table>{!suppliers.length&&<Empty title="Geen leveranciers gevonden" text="Probeer een andere zoekterm."/>}</div>
